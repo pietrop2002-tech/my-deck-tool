@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YGO Deck Visualizer & Downloader</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        :root {
+            --bg: #0f0f0f;
+            --card-area: #1a1a1b;
+            --accent: #3498db;
+            --text: #e0e0e0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px;
+            margin: 0;
+        }
+
+        .header-ui {
+            background: #252526;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            margin-bottom: 30px;
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            border: 1px solid #333;
+        }
+
+        input[type="file"] { color: #888; }
+
+        button {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-generate { background: var(--accent); color: white; }
+        .btn-download { background: #27ae60; color: white; display: none; }
+        button:hover { opacity: 0.8; transform: translateY(-2px); }
+        button:disabled { background: #555; cursor: not-allowed; }
+
+        /* AREA GRAFICA */
+        #capture-area {
+            width: 950px; /* Larghezza ottimale per 10 carte */
+            background: #111;
+            padding: 40px;
+            border-radius: 5px;
+            display: none;
+            border: 1px solid #222;
+        }
+
+        .deck-title {
+            font-size: 32px;
+            text-align: center;
+            margin-bottom: 30px;
+            color: #fff;
+            text-transform: uppercase;
+            letter-spacing: 4px;
+            border-bottom: 3px solid var(--accent);
+            display: inline-block;
+            width: 100%;
+        }
+
+        .section-label {
+            font-size: 14px;
+            color: var(--accent);
+            text-transform: uppercase;
+            margin: 25px 0 10px 0;
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr);
+            gap: 6px;
+        }
+
+        .card-box {
+            width: 100%;
+            aspect-ratio: 321 / 468;
+            background: #222; /* Placeholder mentre carica */
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .card-box img {
+            width: 100%;
+            display: block;
+        }
+
+        .status-msg { margin-top: 10px; font-size: 12px; color: #f1c40f; }
+    </style>
+</head>
+<body>
+
+    <div class="header-ui">
+        <input type="file" id="ydkFile" accept=".ydk">
+        <button class="btn-generate" onclick="loadDeck()">Genera Anteprima</button>
+        <button id="dl-btn" class="btn-download" onclick="exportImage()">Scarica PNG</button>
+    </div>
+    
+    <div id="status" class="status-msg"></div>
+
+    <div id="capture-area">
+        <div class="deck-title" id="d-name">DECK PROFILE</div>
+        
+        <div class="section-label">Main Deck <span id="c-main"></span></div>
+        <div id="g-main" class="grid"></div>
+
+        <div class="section-label">Extra Deck <span id="c-extra"></span></div>
+        <div id="g-extra" class="grid"></div>
+
+        <div class="section-label">Side Deck <span id="c-side"></span></div>
+        <div id="g-side" class="grid"></div>
+    </div>
+
+    <script>
+        const status = document.getElementById('status');
+        const dlBtn = document.getElementById('dl-btn');
+
+        async function loadDeck() {
+            const file = document.getElementById('ydkFile').files[0];
+            if (!file) return alert("Seleziona un file!");
+
+            status.innerText = "Caricamento immagini in corso... attendi.";
+            dlBtn.style.display = "none";
+            document.getElementById('d-name').innerText = file.name.replace('.ydk', '').toUpperCase();
+
+            const text = await file.text();
+            const lines = text.split('\n');
+            const deck = { main: [], extra: [], side: [] };
+            let mode = "";
+
+            lines.forEach(l => {
+                l = l.trim();
+                if(l === "#main") mode = "main";
+                else if(l === "#extra") mode = "extra";
+                else if(l === "!side") mode = "side";
+                else if(/^\d+$/.test(l)) deck[mode].push(l);
+            });
+
+            // Renderizziamo le sezioni e aspettiamo il caricamento delle immagini
+            const promises = [
+                renderGrid('g-main', deck.main, 'c-main'),
+                renderGrid('g-extra', deck.extra, 'c-extra'),
+                renderGrid('g-side', deck.side, 'c-side')
+            ];
+
+            await Promise.all(promises);
+            
+            document.getElementById('capture-area').style.display = "block";
+            status.innerText = "Pronto! Ora puoi scaricare la grafica.";
+            dlBtn.style.display = "inline-block";
+        }
+
+        function renderGrid(id, ids, countId) {
+            const grid = document.getElementById(id);
+            grid.innerHTML = "";
+            document.getElementById(countId).innerText = ids.length + " CARTE";
+
+            const imgPromises = ids.map(cardId => {
+                return new Promise((resolve) => {
+                    const box = document.createElement('div');
+                    box.className = 'card-box';
+                    const img = new Image();
+                    
+                    // IMPORTANTE: crossOrigin deve essere impostato PRIMA di src
+                    img.crossOrigin = "anonymous"; 
+                    img.src = `https://images.ygoprodeck.com/images/cards/${cardId}.jpg`;
+                    
+                    img.onload = () => resolve();
+                    img.onerror = () => {
+                        // Se l'immagine fallisce, mettiamo il dorso della carta
+                        img.src = "https://images.ygoprodeck.com/images/cards/back_high.jpg";
+                        resolve();
+                    };
+
+                    box.appendChild(img);
+                    grid.appendChild(box);
+                });
+            });
+            return Promise.all(imgPromises);
+        }
+
+        function exportImage() {
+            const area = document.getElementById('capture-area');
+            status.innerText = "Esportazione in corso...";
+            
+            html2canvas(area, {
+                useCORS: true,
+                allowTaint: false,
+                backgroundColor: "#111",
+                scale: 2 // Doppia risoluzione per PNG nitidi
+            }).then(canvas => {
+                const link = document.createElement('a');
+                link.download = `deck-profile-${Date.now()}.png`;
+                link.href = canvas.toDataURL("image/png");
+                link.click();
+                status.innerText = "Download completato!";
+            });
+        }
+    </script>
+</body>
+</html>
